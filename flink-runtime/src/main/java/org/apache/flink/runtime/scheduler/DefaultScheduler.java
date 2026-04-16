@@ -250,6 +250,7 @@ public class DefaultScheduler extends SchedulerBase implements SchedulerOperatio
         log.info(
                 "Starting scheduling with scheduling strategy [{}]",
                 schedulingStrategy.getClass().getName());
+        // 将作业从初始化阶段推进到运行态
         transitionToRunning();
         schedulingStrategy.startScheduling();
     }

@@ -570,6 +570,7 @@ public class Execution
      * @throws JobException if the execution cannot be deployed to the assigned resource
      */
     public void deploy() throws JobException {
+        // 前置检查
         assertRunningInJobMasterMainThread();
 
         final LogicalSlot slot = assignedResource;
@@ -588,6 +589,7 @@ public class Execution
         // make sure exactly one deployment call happens from the correct state
         ExecutionState previous = this.state;
         if (previous == SCHEDULED) {
+            // 当前状态必须是 SCHEDULED，并原子切到 DEPLOYING
             if (!transitionState(previous, DEPLOYING)) {
                 // race condition, someone else beat us to the deploying call.
                 // this should actually not happen and indicates a race somewhere else
@@ -601,6 +603,7 @@ public class Execution
                             + previous);
         }
 
+        // 绑定一致性检查
         if (this != slot.getPayload()) {
             throw new IllegalStateException(
                     String.format(
@@ -610,6 +613,7 @@ public class Execution
         try {
 
             // race double check, did we fail/cancel and do we need to release the slot?
+            // 双重竞态检查
             if (state != DEPLOYING) {
                 releaseSlotWhenNotInDeployingState(slot);
                 return;
@@ -629,6 +633,7 @@ public class Execution
             final ComponentMainThreadExecutor jobMasterMainThreadExecutor =
                     vertex.getExecutionGraphAccessor().getJobMasterMainThreadExecutor();
 
+            // 先通知 vertex
             getVertex().notifyPendingDeployment(this);
             // We run the submission in the future executor so that the serialization of large TDDs
             // does not block
@@ -636,6 +641,7 @@ public class Execution
             AtomicReference<Either<SerializedValue<JobManagerTaskRestore>, PermanentBlobKey>>
                     maybeOffloadedTaskRestoreCleanupRef = new AtomicReference<>();
             final CompletableFuture<TaskDeploymentDescriptor> taskDeploymentDescriptorFuture =
+                    // IO 线程：处理大对象序列化
                     CompletableFuture.supplyAsync(
                                     initOffloadedTaskRestoreRef(
                                             // Passing a copy of the task restore from the
@@ -645,16 +651,20 @@ public class Execution
                                     executor)
                             // back to main thread because this accesses execution graph
                             // internals
+                            // 主线程：访问 ExecutionGraph 内部结构
                             .thenComposeAsync(
                                     tryGetTaskDeploymentDescriptorForSlot(slot),
                                     jobMasterMainThreadExecutor);
             this.tddCreatedDuringDeployFuture = taskDeploymentDescriptorFuture.thenRun(() -> {});
             // back to io executor for TDD serialization
+            // 构建完后提交到 TaskManager
             taskDeploymentDescriptorFuture
+                    // IO 线程：RPC 发送，避免阻塞主线程
                     .thenComposeAsync(
                             deploymentDescriptor ->
                                     taskManagerGateway.submitTask(deploymentDescriptor, rpcTimeout),
                             executor)
+                    // 主线程：处理结果回调
                     .whenCompleteAsync(
                             (ack, failure) ->
                                     handleDeploymentCompletionAndCleanup(

@@ -841,6 +841,7 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
                 .thenComposeAsync(
                         isTerminated -> {
                             if (isTerminated) {
+                                // 先查“是否已全局终态”
                                 log.warn(
                                         "Ignoring job submission '{}' ({}) because the job already "
                                                 + "reached a globally-terminal state (i.e. {}) in a "
@@ -857,10 +858,12 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
                             } else if (jobManagerRunnerRegistry.isRegistered(jobID)
                                     || submittedAndWaitingTerminationJobIDs.contains(jobID)
                                     || suspendedJobs.containsKey(jobID)) {
+                                // 再查“是否已在运行/处理中”
                                 // job with the given jobID is not terminated, yet
                                 return FutureUtils.completedExceptionally(
                                         DuplicateJobSubmissionException.of(jobID));
                             } else if (executionPlan.isPartialResourceConfigured()) {
+                                // 校验当前不支持的提交类型
                                 return FutureUtils.completedExceptionally(
                                         new JobSubmissionException(
                                                 jobID,
@@ -870,6 +873,7 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
                             } else if (executionPlan.getApplicationId().isEmpty()
                                     || !applications.containsKey(
                                             executionPlan.getApplicationId().get())) {
+                                // 校验 application 关联
                                 return FutureUtils.completedExceptionally(
                                         new JobSubmissionException(
                                                 jobID,
@@ -1268,10 +1272,12 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
     }
 
     private CompletableFuture<Acknowledge> internalSubmitJob(ExecutionPlan executionPlan) {
+        // 可选并行度覆盖
         if (executionPlan instanceof JobGraph) {
             applyParallelismOverrides((JobGraph) executionPlan);
         }
 
+        // 记录提交上下文
         final JobID jobId = executionPlan.getJobID();
         final String jobName = executionPlan.getName();
         final ApplicationID applicationId = executionPlan.getApplicationId().orElse(null);
@@ -1283,14 +1289,19 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
                 applicationId);
 
         // track as an outstanding job
+        // 标记“该 job 正在处理”
         submittedAndWaitingTerminationJobIDs.add(jobId);
 
+        // 等待同 ID 旧实例完全终结后再跑提交动作
         return waitForTerminatingJob(jobId, executionPlan, this::persistAndRunJob)
+                // 统一错误处理
                 .handle((ignored, throwable) -> handleTermination(jobId, throwable))
+                // 展开 future 嵌套
                 .thenCompose(Function.identity())
                 .whenComplete(
                         (ignored, throwable) ->
                                 // job is done processing, whether failed or finished
+                                // 最终清理提交中状态
                                 submittedAndWaitingTerminationJobIDs.remove(jobId));
     }
 
@@ -1331,9 +1342,13 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
     }
 
     private void persistAndRunJob(ExecutionPlan executionPlan) throws Exception {
+        // 持久化 executionPlan；
         executionPlanWriter.putExecutionPlan(executionPlan);
+        // 初始化 JobClient 过期时间；
         initJobClientExpiredTime(executionPlan);
+        // 启动并注册 runner
         runJob(
+                // 创建 JobManagerRunner；
                 createJobMasterRunner(executionPlan),
                 ExecutionType.SUBMISSION,
                 executionPlan.getApplicationId().orElse(null));
@@ -1389,9 +1404,12 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
             ApplicationID applicationId,
             boolean associateJobWithApplication)
             throws Exception {
+
+        // 启动并注册 Runner
         jobManagerRunner.start();
         jobManagerRunnerRegistry.register(jobManagerRunner);
 
+        // 建立 Dispatcher 侧状态追踪
         final JobID jobId = jobManagerRunner.getJobID();
 
         jobCreateDirtyResultFutures.put(jobId, new CompletableFuture<>());
@@ -1402,6 +1420,7 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
             associateJobWithApplication(jobId, applicationId);
         }
 
+        // 绑定 runner 结果回调（终态/失败）
         final CompletableFuture<CleanupJobState> cleanupJobStateFuture =
                 jobManagerRunner
                         .getResultFuture()
@@ -1425,6 +1444,7 @@ public abstract class Dispatcher extends FencedRpcEndpoint<DispatcherId>
                                 getMainThreadExecutor(jobId))
                         .thenCompose(Function.identity());
 
+        // 触发作业移除与清理，并兜底 fatal
         final CompletableFuture<Void> jobTerminationFuture =
                 cleanupJobStateFuture.thenCompose(
                         cleanupJobState ->

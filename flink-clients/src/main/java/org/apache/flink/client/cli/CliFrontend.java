@@ -190,7 +190,9 @@ public class CliFrontend {
         final Configuration effectiveConfiguration =
                 getEffectiveConfiguration(activeCommandLine, commandLine);
 
+        // 若 deployment.target 以 application 结尾（因此 yarn-application 会命中）
         if (isDeploymentTargetApplication(effectiveConfiguration)) {
+
             final ApplicationDeployer deployer =
                     new ApplicationClusterDeployer(clusterClientServiceLoader);
 
@@ -215,8 +217,11 @@ public class CliFrontend {
                     new ApplicationConfiguration(
                             programOptions.getProgramArgs(),
                             programOptions.getEntryPointClassName());
+
+            // Application 模式入口
             deployer.run(effectiveConfiguration, applicationConfiguration);
         } else {
+            // 本地跑 main 再提交
             final ProgramOptions programOptions = ProgramOptions.create(commandLine);
 
             final List<URL> jobJars = getJobJarAndDependencies(programOptions);
@@ -227,6 +232,8 @@ public class CliFrontend {
 
             try (PackagedProgram program =
                     getPackagedProgram(programOptions, effectiveConfiguration)) {
+
+                // 调用客户端执行逻辑。
                 executeProgram(effectiveConfiguration, program);
             }
         }
@@ -1330,6 +1337,7 @@ public class CliFrontend {
     static int mainInternal(final String[] args) {
         EnvironmentInformation.logEnvironmentInfo(LOG, "Command Line Client", args);
 
+        // 定位并加载配置
         // 1. find the configuration directory
         final String configurationDirectory = getConfigurationDirectoryFromEnv();
 
@@ -1338,6 +1346,7 @@ public class CliFrontend {
                 GlobalConfiguration.loadConfiguration(configurationDirectory);
 
         // 3. load the custom command lines
+        // 加载命令行扩展实现
         final List<CustomCommandLine> customCommandLines =
                 loadCustomCommandLines(configuration, configurationDirectory);
 
@@ -1351,6 +1360,8 @@ public class CliFrontend {
                             true);
             Configuration securityConfig = new Configuration(cli.configuration);
             DynamicPropertiesUtil.encodeDynamicProperties(commandLine, securityConfig);
+
+            // 安装安全上下文并执行真正逻辑
             SecurityUtils.install(new SecurityConfiguration(securityConfig));
             retCode = SecurityUtils.getInstalledContext().runSecured(() -> cli.parseAndRun(args));
         } catch (Throwable t) {

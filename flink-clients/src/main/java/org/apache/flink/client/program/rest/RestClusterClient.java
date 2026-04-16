@@ -370,6 +370,7 @@ public class RestClusterClient<T> implements ClusterClient<T> {
                 CompletableFuture.supplyAsync(
                         () -> {
                             try {
+                                // 先把 ExecutionPlan 落盘为临时二进制文件
                                 final java.nio.file.Path executionPlanFile =
                                         Files.createTempFile(
                                                 "flink-executionPlan-" + executionPlan.getJobID(),
@@ -391,6 +392,7 @@ public class RestClusterClient<T> implements ClusterClient<T> {
         CompletableFuture<Tuple2<JobSubmitRequestBody, Collection<FileUpload>>> requestFuture =
                 executionPlanFileFuture.thenApply(
                         executionPlanFile -> {
+                            // 组装提交请求体 + 上传文件列表
                             List<String> jarFileNames = new ArrayList<>(8);
                             List<JobSubmitRequestBody.DistributedCacheFile> artifactFileNames =
                                     new ArrayList<>(8);
@@ -451,6 +453,7 @@ public class RestClusterClient<T> implements ClusterClient<T> {
                                     "Submitting job '{}' ({}).",
                                     executionPlan.getName(),
                                     executionPlan.getJobID());
+                            // 真正发 REST 提交（带重试）
                             return sendRetriableRequest(
                                     JobSubmitHeaders.getInstance(),
                                     EmptyMessageParameters.getInstance(),
@@ -481,6 +484,7 @@ public class RestClusterClient<T> implements ClusterClient<T> {
                 .thenAccept(
                         executionPlanFile -> {
                             try {
+                                // 清理临时 executionPlan 文件（无论成功失败都尽量删）
                                 Files.delete(executionPlanFile);
                             } catch (IOException e) {
                                 LOG.warn(
@@ -490,6 +494,7 @@ public class RestClusterClient<T> implements ClusterClient<T> {
                             }
                         });
 
+        // 返回 JobID，并统一异常包装
         return submissionFuture
                 .thenApply(ignore -> executionPlan.getJobID())
                 .exceptionally(

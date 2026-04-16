@@ -90,17 +90,21 @@ public class DefaultExecutionDeployer implements ExecutionDeployer {
     public void allocateSlotsAndDeploy(
             final List<Execution> executionsToDeploy,
             final Map<ExecutionVertexID, ExecutionVertexVersion> requiredVersionByVertex) {
+        // 前置校验
         validateExecutionStates(executionsToDeploy);
-
+        // 作业状态切换
         transitionToScheduled(executionsToDeploy);
 
+        // 并发申请 slot
         final Map<ExecutionAttemptID, ExecutionSlotAssignment> executionSlotAssignmentMap =
                 allocateSlotsFor(executionsToDeploy);
 
+        // 携带上下文
         final List<ExecutionDeploymentHandle> deploymentHandles =
                 createDeploymentHandles(
                         executionsToDeploy, requiredVersionByVertex, executionSlotAssignmentMap);
 
+        // 等待 slot 并部署
         waitForAllSlotsAndDeploy(deploymentHandles);
     }
 
@@ -297,6 +301,7 @@ public class DefaultExecutionDeployer implements ExecutionDeployer {
                     deploymentHandle.getRequiredVertexVersion();
             final Execution execution = deploymentHandle.getExecution();
 
+            // 过期/状态校验
             if (execution.getState() != ExecutionState.SCHEDULED
                     || executionVertexVersioner.isModified(requiredVertexVersion)) {
                 if (throwable == null) {

@@ -1836,13 +1836,20 @@ public class StreamExecutionEnvironment implements AutoCloseable {
      * @throws Exception which occurs during job execution.
      */
     public JobExecutionResult execute(String jobName) throws Exception {
+        // 先拷贝一份当前 transformations
+        // 这是为了后面可能的重试（尤其是 cache 失效后重建图）保留原始 DAG 信息。
         final List<Transformation<?>> originalTransformations = new ArrayList<>(transformations);
+
+        // 构图
+        // 注意它默认会清空环境里已注册的 transformations（避免重复执行同一批算子）。
         StreamGraph streamGraph = getStreamGraph();
         if (jobName != null) {
+            // 覆盖图上的任务名
             streamGraph.setJobName(jobName);
         }
 
         try {
+            // 提交执行
             return execute(streamGraph);
         } catch (Throwable t) {
             Optional<ClusterDatasetCorruptedException> clusterDatasetCorruptedException =
@@ -1852,6 +1859,9 @@ public class StreamExecutionEnvironment implements AutoCloseable {
             }
 
             // Retry without cache if it is caused by corrupted cluster dataset.
+            // 特定异常重试
+            // 专门捕获链路里的 ClusterDatasetCorruptedException
+            // 缓存损坏兜底重试 相当于“检测到集群缓存数据坏了，就自动降级为不依赖坏 cache 的一次重跑”
             invalidateCacheTransformations(originalTransformations);
             streamGraph = getStreamGraph(originalTransformations);
             return execute(streamGraph);
@@ -1869,18 +1879,22 @@ public class StreamExecutionEnvironment implements AutoCloseable {
      */
     @Internal
     public JobExecutionResult execute(StreamGraph streamGraph) throws Exception {
+        // 先异步提交
         final JobClient jobClient = executeAsync(streamGraph);
 
         try {
             final JobExecutionResult jobExecutionResult;
 
             if (configuration.get(DeploymentOptions.ATTACHED)) {
+                // 阻塞等待任务结束
                 jobExecutionResult = jobClient.getJobExecutionResult().get();
             } else {
+                // 立即返回只含 JobID 的 DetachedJobExecutionResult
                 jobExecutionResult = new DetachedJobExecutionResult(jobClient.getJobID());
             }
 
             jobListeners.forEach(
+                    // 触发 jobListeners 的 submitted/executed 回调
                     jobListener -> jobListener.onJobExecuted(jobExecutionResult, null));
 
             return jobExecutionResult;
@@ -1986,24 +2000,41 @@ public class StreamExecutionEnvironment implements AutoCloseable {
      */
     @Internal
     public JobClient executeAsync(StreamGraph streamGraph) throws Exception {
+
+        // 防御式检查
         checkNotNull(streamGraph, "StreamGraph cannot be null.");
+
+        // 根据配置选择具体执行后端（local、remote、k8s 等 target 对应 executor）。
         final PipelineExecutor executor = getPipelineExecutor();
 
+        // 真正发起提交
         CompletableFuture<JobClient> jobClientFuture =
                 executor.execute(streamGraph, configuration, userClassloader);
 
         try {
+            // 阻塞等待的是“提交完成并拿到 JobClient”
             JobClient jobClient = jobClientFuture.get();
+
+            // 通知 jobListeners.onJobSubmitted(jobClient, null)；
             jobListeners.forEach(jobListener -> jobListener.onJobSubmitted(jobClient, null));
+            // 把 jobClient 注入到 collectIterators（便于 collect 相关逻辑后续与作业通信）；
             collectIterators.forEach(iterator -> iterator.setJobClient(jobClient));
+            // 清空 collectIterators，避免残留状态；
             collectIterators.clear();
+            // 返回 JobClient 给上层。
             return jobClient;
+
         } catch (ExecutionException executionException) {
+
+            // 去掉 future 包装壳，拿真实 cause
             final Throwable strippedException =
                     ExceptionUtils.stripExecutionException(executionException);
+
+            // 通知监听器提交失败
             jobListeners.forEach(
                     jobListener -> jobListener.onJobSubmitted(null, strippedException));
 
+            // 包装成 FlinkException
             throw new FlinkException(
                     String.format("Failed to execute job '%s'.", streamGraph.getJobName()),
                     strippedException);
@@ -2511,6 +2542,7 @@ public class StreamExecutionEnvironment implements AutoCloseable {
                 configuration.get(DeploymentOptions.TARGET),
                 "No execution.target specified in your configuration file.");
 
+        // 根据当前 configuration 里的 execution.target，通过 SPI loader 找到匹配的执行器工厂，再创建具体 PipelineExecutor
         final PipelineExecutorFactory executorFactory =
                 executorServiceLoader.getExecutorFactory(configuration);
 
@@ -2519,6 +2551,7 @@ public class StreamExecutionEnvironment implements AutoCloseable {
                 "Cannot find compatible factory for specified execution.target (=%s)",
                 configuration.get(DeploymentOptions.TARGET));
 
+        // 由工厂实例化真正执行器 PipelineExecutor
         return executorFactory.getExecutor(configuration);
     }
 }

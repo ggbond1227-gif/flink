@@ -90,8 +90,11 @@ public class AbstractSessionClusterExecutor<
             @Nonnull final Configuration configuration,
             @Nonnull final ClassLoader userCodeClassloader)
             throws Exception {
+
+        // 把当前 Pipeline 变成 StreamGraph
         StreamGraph streamGraph = PipelineExecutorUtils.getStreamGraph(pipeline, configuration);
 
+        // 拿到「连 Session 集群」的设施
         try (final ClusterDescriptor<ClusterID> clusterDescriptor =
                 clusterClientFactory.createClusterDescriptor(configuration)) {
             final ClusterID clusterID = clusterClientFactory.getClusterId(configuration);
@@ -101,12 +104,16 @@ public class AbstractSessionClusterExecutor<
                     clusterDescriptor.retrieve(clusterID);
             ClusterClient<ClusterID> clusterClient = clusterClientProvider.getClusterClient();
 
+            // 序列化用户侧对象
             streamGraph.serializeUserDefinedInstances();
+
             return clusterClient
+                    // 把图提交到远端 JM，异步得到 JobID
                     .submitJob(streamGraph)
                     .thenApplyAsync(
                             FunctionUtils.uncheckedFunction(
                                     jobId -> {
+                                        // 等到作业度过初始化阶段
                                         ClientUtils.waitUntilJobInitializationFinished(
                                                 () -> clusterClient.getJobStatus(jobId).get(),
                                                 () -> clusterClient.requestJobResult(jobId).get(),

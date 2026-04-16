@@ -163,6 +163,7 @@ public class JobMasterServiceLeadershipRunner implements JobManagerRunner, Leade
     @Override
     public void start() throws Exception {
         LOG.debug("Start leadership runner for job {}.", getJobID());
+        //  触发 leader 选举
         leaderElection.startLeaderElection(this);
     }
 
@@ -315,6 +316,8 @@ public class JobMasterServiceLeadershipRunner implements JobManagerRunner, Leade
 
     @GuardedBy("lock")
     private void createNewJobMasterServiceProcess(UUID leaderSessionId) {
+
+        // 先断言旧 process 已彻底关掉
         Preconditions.checkState(jobMasterServiceProcess.closeAsync().isDone());
 
         LOG.info(
@@ -324,8 +327,10 @@ public class JobMasterServiceLeadershipRunner implements JobManagerRunner, Leade
                 leaderSessionId,
                 JobMasterServiceProcess.class.getSimpleName());
 
+        // 创建新 process
         jobMasterServiceProcess = jobMasterServiceProcessFactory.create(leaderSessionId);
 
+        // 桥接新 process 的三个关键信号到 runner 层
         forwardIfValidLeader(
                 leaderSessionId,
                 jobMasterServiceProcess.getJobMasterGatewayFuture(),

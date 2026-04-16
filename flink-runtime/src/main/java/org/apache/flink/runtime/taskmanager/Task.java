@@ -771,6 +771,7 @@ public class Task
             // by the time we switched to running.
             this.invokable = invokable;
 
+            // 跑用户算子逻辑
             restoreAndInvoke(invokable, postFailureCleanUpRegistry);
 
             // make sure, we enter the catch block if the task leaves the invoke() method due

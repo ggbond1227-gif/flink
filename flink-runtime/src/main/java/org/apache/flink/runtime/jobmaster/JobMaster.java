@@ -1170,11 +1170,15 @@ public class JobMaster extends FencedRpcEndpoint<JobMasterId>
     // -----------------------------------------------------------------
 
     private void startJobExecution() throws Exception {
+
+        // 主线程校验
         validateRunsInMainThread();
 
+        // 注册 Shuffle 上下文
         JobShuffleContext context = new JobShuffleContextImpl(executionPlan.getJobID(), this);
         shuffleMaster.registerJob(context);
 
+        // 启动 JobMaster 运行所需服务
         startJobMasterServices();
 
         log.info(
@@ -1183,6 +1187,7 @@ public class JobMaster extends FencedRpcEndpoint<JobMasterId>
                 executionPlan.getJobID(),
                 getFencingToken());
 
+        // 开始调度
         startScheduling();
     }
 

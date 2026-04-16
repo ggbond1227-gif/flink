@@ -509,6 +509,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             final ClusterSpecification clusterSpecification,
             final ApplicationConfiguration applicationConfiguration)
             throws ClusterDeploymentException {
+
         checkNotNull(clusterSpecification);
         checkNotNull(applicationConfiguration);
 
@@ -524,6 +525,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
                             + "\"");
         }
 
+        // 把应用级配置（例如 main class、args 等）合并进 flinkConfiguration
         applicationConfiguration.applyToConfiguration(flinkConfiguration);
 
         // No need to do pipelineJars validation if it is a PyFlink job.
@@ -541,6 +543,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             return deployInternal(
                     clusterSpecification,
                     "Flink Application Cluster",
+                    // 启动 Application 集群入口类
                     YarnApplicationClusterEntryPoint.class.getName(),
                     null,
                     false);
@@ -587,6 +590,8 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             throws Exception {
 
         final UserGroupInformation currentUser = UserGroupInformation.getCurrentUser();
+
+        // Kerberos / 安全配置
         if (HadoopUtils.isKerberosSecurityEnabled(currentUser)) {
             boolean useTicketCache =
                     flinkConfiguration.get(SecurityOptions.KERBEROS_LOGIN_USETICKETCACHE);
@@ -612,16 +617,18 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             }
         }
 
+        // 部署前自检
         isReadyForDeployment(clusterSpecification);
 
         // ------------------ Check if the specified queue exists --------------------
-
+        // YARN 队列
         checkYarnQueues(yarnClient);
 
         // ------------------ Check if the YARN ClusterClient has the requested resources
         // --------------
 
         // Create application via yarnClient
+        // 向 RM 申请新 ApplicationId
         final YarnClientApplication yarnApplication = yarnClient.createApplication();
         final GetNewApplicationResponse appResponse = yarnApplication.getNewApplicationResponse();
 
@@ -636,6 +643,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
                     "Could not retrieve information about free cluster resources.", e);
         }
 
+        // YARN 最小内存档位与资源校验
         final int yarnMinAllocationMB =
                 yarnConfiguration.getInt(
                         YarnConfiguration.RM_SCHEDULER_MINIMUM_ALLOCATION_MB,
@@ -662,6 +670,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
 
         LOG.info("Cluster specification: {}", validClusterSpecification);
 
+        // Detached / Normal 执行模式写入配置
         final ClusterEntrypoint.ExecutionMode executionMode =
                 detached
                         ? ClusterEntrypoint.ExecutionMode.DETACHED
@@ -670,6 +679,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
         flinkConfiguration.set(
                 ClusterEntrypoint.INTERNAL_CLUSTER_EXECUTION_MODE, executionMode.toString());
 
+        // 真正提交 YARN Application
         ApplicationReport report =
                 startAppMaster(
                         flinkConfiguration,
@@ -686,10 +696,12 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             logDetachedClusterInformation(yarnApplicationId, LOG);
         }
 
+        // 把集群连接信息写回配置
         setClusterEntrypointInfoToConfig(report);
 
         return () -> {
             try {
+                // 返回 ClusterClientProvider
                 return new RestClusterClient<>(flinkConfiguration, report.getApplicationId());
             } catch (Exception e) {
                 throw new RuntimeException("Error while creating RestClusterClient.", e);
@@ -841,7 +853,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             throws Exception {
 
         // ------------------ Initialize the file systems -------------------------
-
+        // 文件系统与上传器
         org.apache.flink.core.fs.FileSystem.initialize(
                 configuration, PluginUtils.createPluginManagerFromRootFolder(configuration));
 
@@ -878,6 +890,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
                         getFileReplication());
 
         // The files need to be shipped and added to classpath.
+        // 系统要 ship 的文件、日志配置
         Set<Path> systemShipFiles = new HashSet<>(shipFiles);
 
         final String logConfigFilePath =
@@ -887,7 +900,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
         }
 
         // Set-up ApplicationSubmissionContext for the application
-
+        // ApplicationId、HA、重试次数
         final ApplicationId appId = appContext.getApplicationId();
 
         // ------------------ Add Zookeeper namespace to local flinkConfiguration ------
@@ -907,6 +920,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
                     configuration.get(YarnConfigOptions.APPLICATION_ATTEMPTS, 1));
         }
 
+        // 用户 Jar 集合（JobGraph + Application 模式下的 pipeline jar）
         final Set<Path> userJarFiles = new HashSet<>();
         if (jobGraph != null) {
             userJarFiles.addAll(
@@ -923,6 +937,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             userJarFiles.addAll(jarUrls.stream().map(Path::new).collect(Collectors.toSet()));
         }
 
+        // 批量注册 LocalResource、拼 classpath
         if (providedLibDirs == null || providedLibDirs.isEmpty()) {
             addLibFoldersToShipFiles(systemShipFiles);
         }
@@ -1029,6 +1044,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
 
         // write job graph to tmp file and add it to local resource
         // TODO: server use user main method to generate job graph
+        // （可选）随集群提交 JobGraph
         if (jobGraph != null) {
             File tmpJobGraphFile = null;
             try {
@@ -1061,6 +1077,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
 
         // Upload the flink configuration
         // write out configuration file
+        // 把有效 Configuration 写成文件并上传
         File tmpConfigurationFile = null;
         try {
             String flinkConfigFileName = GlobalConfiguration.getFlinkConfFilename();
@@ -1100,6 +1117,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
         // and KRB5 configuration files. We are adding these files as container local resources for
         // the container
         // applications (JM/TMs) to have proper secure cluster setup
+        // 安全与测试：yarn-site.xml、krb5、keytab
         Path remoteYarnSiteXmlPath = null;
         if (System.getenv("IN_TESTS") != null) {
             File f = new File(System.getenv("YARN_CONF_DIR"), Utils.YARN_SITE_FILE_NAME);
@@ -1172,11 +1190,13 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
             }
         }
 
+        // 构造 AM 容器：setupApplicationMasterContainer
         final JobManagerProcessSpec processSpec =
                 JobManagerProcessUtils.processSpecFromConfig(flinkConfiguration);
         final ContainerLaunchContext amContainer =
                 setupApplicationMasterContainer(yarnClusterEntrypoint, hasKrb5, processSpec);
 
+        // Delegation Token、LocalResources、环境变量
         boolean fetchToken = configuration.get(SecurityOptions.DELEGATION_TOKENS_ENABLED);
         KerberosLoginProvider kerberosLoginProvider = new KerberosLoginProvider(configuration);
         if (kerberosLoginProvider.isLoginPossible(true)) {
@@ -1220,6 +1240,7 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
         amContainer.setEnvironment(appMasterEnv);
 
         // Set up resource type requirements for ApplicationMaster
+        // 填写 ApplicationSubmissionContext 并提交
         Resource capability = Records.newRecord(Resource.class);
         capability.setMemorySize(clusterSpecification.getMasterMemoryMB());
         capability.setVirtualCores(flinkConfiguration.get(YarnConfigOptions.APP_MASTER_VCORES));
@@ -1253,8 +1274,10 @@ public class YarnClusterDescriptor implements ClusterDescriptor<ApplicationId> {
                 new DeploymentFailureHook(yarnApplication, fileUploader.getApplicationDir());
         Runtime.getRuntime().addShutdownHook(deploymentFailureHook);
         LOG.info("Submitting application master " + appId);
+        // 提交
         yarnClient.submitApplication(appContext);
 
+        // 等待 YARN Application 就绪
         LOG.info("Waiting for the cluster to be allocated");
         final long startTime = System.currentTimeMillis();
         long lastLogTime = System.currentTimeMillis();

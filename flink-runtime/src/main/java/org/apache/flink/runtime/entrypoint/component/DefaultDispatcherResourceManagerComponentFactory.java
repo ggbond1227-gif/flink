@@ -124,6 +124,8 @@ public class DefaultDispatcherResourceManagerComponentFactory
         DispatcherRunner dispatcherRunner = null;
 
         try {
+
+            // 准备 HA 检索与网关检索器
             dispatcherLeaderRetrievalService =
                     highAvailabilityServices.getDispatcherLeaderRetriever();
 
@@ -146,6 +148,7 @@ public class DefaultDispatcherResourceManagerComponentFactory
                             new ExponentialBackoffRetryStrategy(
                                     12, Duration.ofMillis(10), Duration.ofMillis(50)));
 
+            // 创建并启动 REST Endpoint
             final ScheduledExecutorService executor =
                     WebMonitorEndpoint.createExecutorService(
                             configuration.get(RestOptions.SERVER_NUM_THREADS),
@@ -177,6 +180,7 @@ public class DefaultDispatcherResourceManagerComponentFactory
             log.debug("Starting Dispatcher REST endpoint.");
             webMonitorEndpoint.start();
 
+            // 创建 ResourceManagerService
             final String hostname = RpcUtils.getHostname(rpcService);
 
             resourceManagerService =
@@ -195,6 +199,7 @@ public class DefaultDispatcherResourceManagerComponentFactory
                             hostname,
                             ioExecutor);
 
+            // 组装 Dispatcher 依赖
             final HistoryServerArchivist historyServerArchivist =
                     HistoryServerArchivist.createHistoryServerArchivist(
                             configuration, webMonitorEndpoint, webMonitorEndpoint, ioExecutor);
@@ -221,6 +226,7 @@ public class DefaultDispatcherResourceManagerComponentFactory
                             dispatcherOperationCaches,
                             failureEnrichers);
 
+            // 创建 DispatcherRunner
             log.debug("Starting Dispatcher.");
             dispatcherRunner =
                     dispatcherRunnerFactory.createDispatcherRunner(
@@ -231,6 +237,7 @@ public class DefaultDispatcherResourceManagerComponentFactory
                             rpcService,
                             partialDispatcherServices);
 
+            // 启动顺序与互联
             log.debug("Starting ResourceManagerService.");
             resourceManagerService.start();
 

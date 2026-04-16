@@ -666,6 +666,7 @@ public class TaskExecutor extends RpcEndpoint implements TaskExecutorGateway {
 
             final ExecutionAttemptID executionAttemptID = tdd.getExecutionAttemptId();
 
+            // 来源合法性与 slot 合法性校验
             final JobTable.Connection jobManagerConnection =
                     jobTable.getConnection(jobId)
                             .orElseThrow(
@@ -704,6 +705,7 @@ public class TaskExecutor extends RpcEndpoint implements TaskExecutorGateway {
             }
 
             // re-integrate offloaded data and deserialize shuffle descriptors
+            // 还原与反序列化部署描述
             try {
                 tdd.loadBigData(
                         taskExecutorBlobService.getPermanentBlobService(),
@@ -737,6 +739,7 @@ public class TaskExecutor extends RpcEndpoint implements TaskExecutorGateway {
                                 + ")");
             }
 
+            // 构建任务运行依赖（运行时上下文）
             TaskManagerJobMetricGroup jobGroup =
                     taskManagerMetricGroup.addJob(
                             jobInformation.getJobId(), jobInformation.getJobName());
@@ -874,11 +877,13 @@ public class TaskExecutor extends RpcEndpoint implements TaskExecutorGateway {
             boolean taskAdded;
 
             try {
+                // 构建 Task 并注册到 slot table
                 taskAdded = taskSlotTable.addTask(task);
             } catch (SlotNotFoundException | SlotNotActiveException e) {
                 throw new TaskSubmissionException("Could not submit task.", e);
             }
 
+            // 启动任务线程 + 分区资源记账
             if (taskAdded) {
                 task.startTaskThread();
 

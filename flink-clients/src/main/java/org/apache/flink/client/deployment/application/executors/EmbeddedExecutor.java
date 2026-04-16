@@ -163,6 +163,7 @@ public class EmbeddedExecutor implements PipelineExecutor {
         // When optJobId is present, the streamGraph's ID is deterministically derived from it. In
         // this case, if the streamGraph's ID is in terminalJobIds or submittedJobIds, it means the
         // job was submitted in a previous run and should not be resubmitted.
+        // 如果有固定 JobID，进入“避免重复提交”分支
         if (optJobId.isPresent()) {
             final JobID actualJobId = streamGraph.getJobID();
             if (terminalJobIds.contains(actualJobId)) {
@@ -218,6 +219,7 @@ public class EmbeddedExecutor implements PipelineExecutor {
                 .thenApplyAsync(
                         FunctionUtils.uncheckedFunction(
                                 jobId -> {
+                                    // 等待作业完成初始化，避免“刚提交就返回”时状态还不稳定
                                     org.apache.flink.client.ClientUtils
                                             .waitUntilJobInitializationFinished(
                                                     () ->
@@ -237,6 +239,7 @@ public class EmbeddedExecutor implements PipelineExecutor {
                         jobID -> jobClientCreator.getJobClient(actualJobId, userCodeClassloader))
                 .whenCompleteAsync(
                         (jobClient, throwable) -> {
+                            // 成功后通知 jobStatusChangedListeners，失败打日志
                             if (throwable == null) {
                                 PipelineExecutorUtils.notifyJobStatusListeners(
                                         pipeline, streamGraph, jobStatusChangedListeners);

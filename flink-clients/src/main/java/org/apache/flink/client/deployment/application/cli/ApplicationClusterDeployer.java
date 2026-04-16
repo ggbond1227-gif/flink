@@ -64,6 +64,7 @@ public class ApplicationClusterDeployer implements ApplicationDeployer {
             final ClusterSpecification clusterSpecification =
                     clientFactory.getClusterSpecification(configuration);
 
+            // 真正调用「部署 Application 集群」的入口
             return clusterDescriptor
                     .deployApplicationCluster(clusterSpecification, applicationConfiguration)
                     .getClusterClient()

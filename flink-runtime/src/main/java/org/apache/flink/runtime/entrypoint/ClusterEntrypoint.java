@@ -284,8 +284,11 @@ public abstract class ClusterEntrypoint implements AutoCloseableAsync, FatalErro
     private void runCluster(Configuration configuration, PluginManager pluginManager)
             throws Exception {
         synchronized (lock) {
+
+            // 初始化基础服务
             initializeServices(configuration, pluginManager);
 
+            // 创建集群核心组件
             final DispatcherResourceManagerComponentFactory
                     dispatcherResourceManagerComponentFactory =
                             createDispatcherResourceManagerComponentFactory(configuration);
@@ -307,6 +310,7 @@ public abstract class ClusterEntrypoint implements AutoCloseableAsync, FatalErro
                             failureEnrichers,
                             this);
 
+            // 注册关闭回调
             clusterComponent
                     .getShutDownFuture()
                     .whenComplete(
